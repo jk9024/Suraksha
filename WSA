@@ -1,0 +1,742 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Shield, MapPin, Phone, User, Clock, AlertTriangle, X, Check, Navigation, Loader, MapPinned, Locate } from 'lucide-react';
+
+const SurakshaApp = () => {
+  const [screen, setScreen] = useState('landing');
+  const [showProfile, setShowProfile] = useState(false);
+  const [rideActive, setRideActive] = useState(false);
+  const [showAlert, setShowAlert] = useState(null);
+  const [alertLevel, setAlertLevel] = useState(0);
+  const [timeRemaining, setTimeRemaining] = useState(null);
+  const [simulatedCalls, setSimulatedCalls] = useState([]);
+  const [currentLocation, setCurrentLocation] = useState(null);
+  const [locationError, setLocationError] = useState(null);
+  const [loadingLocation, setLoadingLocation] = useState(false);
+  const [trackingLocation, setTrackingLocation] = useState(false);
+  const [locationHistory, setLocationHistory] = useState([]);
+  
+  const [rideDetails, setRideDetails] = useState({
+    from: '',
+    to: '',
+    travelTime: '',
+    startLocation: null,
+    endLocation: null
+  });
+  
+  const [profile, setProfile] = useState({
+    name: '',
+    age: '',
+    contact: '',
+    parent1: '',
+    parent2: '',
+    guardian1: '',
+    guardian2: ''
+  });
+  
+  const timerRef = useRef(null);
+  const alertTimerRef = useRef(null);
+  const watchIdRef = useRef(null);
+
+  // Request location permission on main screen
+  useEffect(() => {
+    if (screen === 'main') {
+      getCurrentLocation();
+    }
+    
+    return () => {
+      if (watchIdRef.current) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+    };
+  }, [screen]);
+
+  // Track location during ride
+  useEffect(() => {
+    if (rideActive && trackingLocation) {
+      watchIdRef.current = navigator.geolocation.watchPosition(
+        (position) => {
+          const newLocation = {
+            lat: position.coords.latitude,
+            lng: position.coords.longitude,
+            accuracy: position.coords.accuracy,
+            timestamp: new Date().toLocaleTimeString()
+          };
+          setCurrentLocation(newLocation);
+          setLocationHistory(prev => [...prev, newLocation]);
+        },
+        (error) => {
+          console.error('Location tracking error:', error);
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 5000,
+          maximumAge: 0
+        }
+      );
+    } else if (watchIdRef.current) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+    }
+    
+    return () => {
+      if (watchIdRef.current) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+    };
+  }, [rideActive, trackingLocation]);
+
+  useEffect(() => {
+    if (rideActive && timeRemaining !== null && timeRemaining > 0) {
+      const interval = setInterval(() => {
+        setTimeRemaining(prev => {
+          if (prev <= 1) {
+            clearInterval(interval);
+            triggerFirstAlert();
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+      return () => clearInterval(interval);
+    }
+  }, [rideActive, timeRemaining]);
+
+  const getCurrentLocation = () => {
+    setLoadingLocation(true);
+    setLocationError(null);
+    
+    if (!navigator.geolocation) {
+      setLocationError('Geolocation is not supported by your browser');
+      setLoadingLocation(false);
+      return;
+    }
+    
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const location = {
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          accuracy: position.coords.accuracy,
+          timestamp: new Date().toLocaleTimeString()
+        };
+        setCurrentLocation(location);
+        setLoadingLocation(false);
+        
+        // Auto-fill the from location with coordinates
+        if (!rideDetails.from) {
+          setRideDetails(prev => ({
+            ...prev,
+            from: `${location.lat.toFixed(6)}, ${location.lng.toFixed(6)}`,
+            startLocation: location
+          }));
+        }
+      },
+      (error) => {
+        setLoadingLocation(false);
+        switch(error.code) {
+          case error.PERMISSION_DENIED:
+            setLocationError('Location permission denied. Please enable location services.');
+            break;
+          case error.POSITION_UNAVAILABLE:
+            setLocationError('Location information is unavailable.');
+            break;
+          case error.TIMEOUT:
+            setLocationError('Location request timed out.');
+            break;
+          default:
+            setLocationError('An unknown error occurred.');
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 0
+      }
+    );
+  };
+
+  const setCurrentAsFrom = () => {
+    if (currentLocation) {
+      setRideDetails(prev => ({
+        ...prev,
+        from: `${currentLocation.lat.toFixed(6)}, ${currentLocation.lng.toFixed(6)}`,
+        startLocation: currentLocation
+      }));
+    }
+  };
+
+  const setCurrentAsTo = () => {
+    if (currentLocation) {
+      setRideDetails(prev => ({
+        ...prev,
+        to: `${currentLocation.lat.toFixed(6)}, ${currentLocation.lng.toFixed(6)}`,
+        endLocation: currentLocation
+      }));
+    }
+  };
+
+  const startRide = () => {
+    if (!rideDetails.from || !rideDetails.to || !rideDetails.travelTime) {
+      alert('Please fill in all ride details');
+      return;
+    }
+    
+    const travelMinutes = parseInt(rideDetails.travelTime);
+    const bufferTime = travelMinutes * 1.2;
+    setTimeRemaining(bufferTime * 60);
+    setRideActive(true);
+    setTrackingLocation(true);
+    setLocationHistory([]);
+    setSimulatedCalls([]);
+    
+    // Save starting location
+    if (currentLocation) {
+      setRideDetails(prev => ({ ...prev, startLocation: currentLocation }));
+    }
+  };
+
+  const endRide = () => {
+    setRideActive(false);
+    setTrackingLocation(false);
+    setTimeRemaining(null);
+    setShowAlert(null);
+    setAlertLevel(0);
+    clearTimeout(alertTimerRef.current);
+    
+    const endMessage = currentLocation 
+      ? `✅ Ride ended safely at ${new Date().toLocaleTimeString()} | Location: ${currentLocation.lat.toFixed(6)}, ${currentLocation.lng.toFixed(6)}`
+      : `✅ Ride ended safely at ${new Date().toLocaleTimeString()}`;
+    
+    setSimulatedCalls([endMessage]);
+  };
+
+  const formatLocationForEmergency = () => {
+    if (currentLocation) {
+      return {
+        coordinates: `${currentLocation.lat.toFixed(6)}, ${currentLocation.lng.toFixed(6)}`,
+        googleMapsUrl: `https://www.google.com/maps?q=${currentLocation.lat},${currentLocation.lng}`,
+        accuracy: `±${Math.round(currentLocation.accuracy)}m`,
+        lastUpdated: currentLocation.timestamp
+      };
+    }
+    return {
+      coordinates: 'Location unavailable',
+      googleMapsUrl: '',
+      accuracy: 'Unknown',
+      lastUpdated: 'N/A'
+    };
+  };
+
+  const triggerFirstAlert = () => {
+    setAlertLevel(1);
+    setShowAlert('first');
+    
+    alertTimerRef.current = setTimeout(() => {
+      if (showAlert === 'first') {
+        triggerSecondAlert();
+      }
+    }, 15000);
+  };
+
+  const triggerSecondAlert = () => {
+    setAlertLevel(2);
+    setShowAlert('second');
+    
+    const emergencyContacts = [
+      profile.parent1 && `Parent 1: ${profile.parent1}`,
+      profile.parent2 && `Parent 2: ${profile.parent2}`,
+      profile.guardian1 && `Guardian 1: ${profile.guardian1}`,
+      profile.guardian2 && `Guardian 2: ${profile.guardian2}`
+    ].filter(Boolean);
+    
+    const locationData = formatLocationForEmergency();
+    
+    setSimulatedCalls([
+      '📞 EMERGENCY ALERT - Level 2',
+      ...emergencyContacts.map(contact => `Calling ${contact}`),
+      `📍 Current GPS Location: ${locationData.coordinates}`,
+      `🗺️ Maps Link: ${locationData.googleMapsUrl}`,
+      `📏 Accuracy: ${locationData.accuracy}`,
+      `⏰ Alert time: ${new Date().toLocaleTimeString()}`
+    ]);
+    
+    alertTimerRef.current = setTimeout(() => {
+      if (showAlert === 'second') {
+        triggerThirdAlert();
+      }
+    }, 15000);
+  };
+
+  const triggerThirdAlert = () => {
+    setAlertLevel(3);
+    setShowAlert('third');
+    
+    const locationData = formatLocationForEmergency();
+    
+    setSimulatedCalls(prev => [
+      ...prev,
+      '🚨 CRITICAL EMERGENCY - Level 3',
+      '📞 Calling Emergency Services: 100',
+      `📍 LIVE GPS COORDINATES: ${locationData.coordinates}`,
+      `🗺️ Emergency Location: ${locationData.googleMapsUrl}`,
+      `👤 User: ${profile.name || 'Unknown'}`,
+      `📱 Contact: ${profile.contact || 'Not provided'}`,
+      `🚗 Route: ${rideDetails.from} → ${rideDetails.to}`,
+      `⏰ Emergency time: ${new Date().toLocaleTimeString()}`
+    ]);
+  };
+
+  const handleSafeResponse = () => {
+    clearTimeout(alertTimerRef.current);
+    setShowAlert(null);
+    setAlertLevel(0);
+    endRide();
+  };
+
+  const handleUnsafeResponse = () => {
+    clearTimeout(alertTimerRef.current);
+    triggerSecondAlert();
+  };
+
+  const saveProfile = () => {
+    alert('Profile saved successfully!');
+    setShowProfile(false);
+  };
+
+  const formatTime = (seconds) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
+  };
+
+  if (screen === 'landing') {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-purple-900 via-pink-800 to-red-800 flex items-center justify-center p-4">
+        <div className="text-center">
+          <div className="mb-8 animate-pulse">
+            <Shield className="w-32 h-32 mx-auto text-white mb-4" />
+            <h1 className="text-6xl font-bold text-white mb-2">Suraksha</h1>
+            <p className="text-xl text-pink-100">Your Safety Companion</p>
+          </div>
+          
+          <button
+            onClick={() => setScreen('main')}
+            className="px-12 py-6 bg-white text-purple-900 rounded-full text-2xl font-bold hover:bg-pink-100 transform hover:scale-105 transition-all duration-300 shadow-2xl"
+          >
+            Start
+          </button>
+          
+          <div className="mt-8 text-pink-100 text-sm">
+            <p>Women Safety Application</p>
+            <p className="mt-2 opacity-75">Keeping you safe, always</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-purple-900 via-pink-800 to-red-800">
+      <div className="container mx-auto px-4 py-6">
+        {/* Header */}
+        <div className="flex justify-between items-center mb-8">
+          <div className="flex items-center gap-3">
+            <Shield className="w-10 h-10 text-white" />
+            <h1 className="text-3xl font-bold text-white">Suraksha</h1>
+          </div>
+          
+          <button
+            onClick={() => setShowProfile(true)}
+            className="p-3 bg-white/20 backdrop-blur rounded-full hover:bg-white/30 transition-all"
+          >
+            <User className="w-6 h-6 text-white" />
+          </button>
+        </div>
+
+        {/* Location Status Card */}
+        <div className="max-w-2xl mx-auto mb-6">
+          <div className="bg-white/95 backdrop-blur rounded-2xl shadow-xl p-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <MapPinned className="w-5 h-5 text-purple-600" />
+                <div>
+                  <p className="text-sm font-medium text-gray-700">Current Location</p>
+                  {currentLocation ? (
+                    <p className="text-xs text-gray-500">
+                      {currentLocation.lat.toFixed(6)}, {currentLocation.lng.toFixed(6)} 
+                      <span className="ml-2">±{Math.round(currentLocation.accuracy)}m</span>
+                    </p>
+                  ) : (
+                    <p className="text-xs text-gray-500">
+                      {locationError || 'Location not available'}
+                    </p>
+                  )}
+                </div>
+              </div>
+              
+              <button
+                onClick={getCurrentLocation}
+                disabled={loadingLocation}
+                className="p-2 bg-purple-100 hover:bg-purple-200 rounded-lg transition-all"
+              >
+                {loadingLocation ? (
+                  <Loader className="w-4 h-4 text-purple-600 animate-spin" />
+                ) : (
+                  <Locate className="w-4 h-4 text-purple-600" />
+                )}
+              </button>
+            </div>
+            
+            {trackingLocation && (
+              <div className="mt-2 pt-2 border-t border-gray-100">
+                <p className="text-xs text-green-600 flex items-center gap-1">
+                  <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
+                  Live tracking enabled
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Main Content */}
+        <div className="max-w-2xl mx-auto">
+          <div className="bg-white/95 backdrop-blur rounded-3xl shadow-2xl p-8">
+            <h2 className="text-2xl font-bold text-purple-900 mb-6">Ride Details</h2>
+            
+            <div className="space-y-4">
+              <div>
+                <label className="flex items-center gap-2 text-gray-700 font-medium mb-2">
+                  <MapPin className="w-4 h-4" />
+                  From Location
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={rideDetails.from}
+                    onChange={(e) => setRideDetails({...rideDetails, from: e.target.value})}
+                    className="flex-1 p-3 border-2 border-purple-200 rounded-xl focus:border-purple-500 outline-none"
+                    placeholder="Enter pickup location or use current"
+                    disabled={rideActive}
+                  />
+                  <button
+                    onClick={setCurrentAsFrom}
+                    disabled={!currentLocation || rideActive}
+                    className="px-4 py-3 bg-purple-100 hover:bg-purple-200 rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                    title="Use current location"
+                  >
+                    <Locate className="w-5 h-5 text-purple-600" />
+                  </button>
+                </div>
+              </div>
+              
+              <div>
+                <label className="flex items-center gap-2 text-gray-700 font-medium mb-2">
+                  <Navigation className="w-4 h-4" />
+                  Drop Location
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={rideDetails.to}
+                    onChange={(e) => setRideDetails({...rideDetails, to: e.target.value})}
+                    className="flex-1 p-3 border-2 border-purple-200 rounded-xl focus:border-purple-500 outline-none"
+                    placeholder="Enter destination"
+                    disabled={rideActive}
+                  />
+                  <button
+                    onClick={setCurrentAsTo}
+                    disabled={!currentLocation || rideActive}
+                    className="px-4 py-3 bg-purple-100 hover:bg-purple-200 rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                    title="Use current location"
+                  >
+                    <Locate className="w-5 h-5 text-purple-600" />
+                  </button>
+                </div>
+              </div>
+              
+              <div>
+                <label className="flex items-center gap-2 text-gray-700 font-medium mb-2">
+                  <Clock className="w-4 h-4" />
+                  Traveling Time (minutes)
+                </label>
+                <input
+                  type="number"
+                  value={rideDetails.travelTime}
+                  onChange={(e) => setRideDetails({...rideDetails, travelTime: e.target.value})}
+                  className="w-full p-3 border-2 border-purple-200 rounded-xl focus:border-purple-500 outline-none"
+                  placeholder="Expected travel time in minutes"
+                  disabled={rideActive}
+                />
+              </div>
+            </div>
+
+            {/* Timer Display */}
+            {rideActive && timeRemaining !== null && (
+              <div className="mt-6 p-4 bg-gradient-to-r from-purple-100 to-pink-100 rounded-xl">
+                <div className="text-center">
+                  <p className="text-sm text-gray-600 mb-2">Time Remaining (with 20% buffer)</p>
+                  <p className="text-3xl font-bold text-purple-900">{formatTime(timeRemaining)}</p>
+                  {locationHistory.length > 0 && (
+                    <p className="text-xs text-gray-500 mt-2">
+                      {locationHistory.length} location updates recorded
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Action Buttons */}
+            <div className="mt-6 flex gap-4">
+              {!rideActive ? (
+                <button
+                  onClick={startRide}
+                  className="flex-1 py-4 bg-gradient-to-r from-purple-600 to-pink-600 text-white rounded-xl font-bold hover:from-purple-700 hover:to-pink-700 transition-all transform hover:scale-105"
+                >
+                  Start Ride
+                </button>
+              ) : (
+                <button
+                  onClick={endRide}
+                  className="flex-1 py-4 bg-gradient-to-r from-green-600 to-emerald-600 text-white rounded-xl font-bold hover:from-green-700 hover:to-emerald-700 transition-all transform hover:scale-105"
+                >
+                  End Ride
+                </button>
+              )}
+            </div>
+
+            {/* Simulated Calls Log */}
+            {simulatedCalls.length > 0 && (
+              <div className="mt-6 p-4 bg-red-50 border-2 border-red-200 rounded-xl">
+                <h3 className="font-bold text-red-800 mb-3 flex items-center gap-2">
+                  <Phone className="w-5 h-5" />
+                  Emergency System Log
+                </h3>
+                <div className="space-y-1 text-sm text-red-700">
+                  {simulatedCalls.map((call, index) => (
+                    <div key={index} className="font-mono break-all">{call}</div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Profile Modal */}
+        {showProfile && (
+          <div className="fixed inset-0 bg-black/50 backdrop-blur flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto">
+              <div className="p-6">
+                <div className="flex justify-between items-center mb-6">
+                  <h2 className="text-2xl font-bold text-purple-900">Profile & Emergency Contacts</h2>
+                  <button
+                    onClick={() => setShowProfile(false)}
+                    className="p-2 hover:bg-gray-100 rounded-full"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+                
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Name</label>
+                    <input
+                      type="text"
+                      value={profile.name}
+                      onChange={(e) => setProfile({...profile, name: e.target.value})}
+                      className="w-full p-2 border rounded-lg"
+                      placeholder="Your name"
+                    />
+                  </div>
+                  
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Age</label>
+                    <input
+                      type="number"
+                      value={profile.age}
+                      onChange={(e) => setProfile({...profile, age: e.target.value})}
+                      className="w-full p-2 border rounded-lg"
+                      placeholder="Your age"
+                    />
+                  </div>
+                  
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Contact Number</label>
+                    <input
+                      type="tel"
+                      value={profile.contact}
+                      onChange={(e) => setProfile({...profile, contact: e.target.value})}
+                      className="w-full p-2 border rounded-lg"
+                      placeholder="Your phone number"
+                    />
+                  </div>
+                  
+                  <div className="pt-4 border-t">
+                    <h3 className="font-bold text-purple-900 mb-3">Emergency Contacts</h3>
+                    
+                    <div className="space-y-3">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Parent 1</label>
+                        <input
+                          type="tel"
+                          value={profile.parent1}
+                          onChange={(e) => setProfile({...profile, parent1: e.target.value})}
+                          className="w-full p-2 border rounded-lg"
+                          placeholder="Parent's phone number"
+                        />
+                      </div>
+                      
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Parent 2</label>
+                        <input
+                          type="tel"
+                          value={profile.parent2}
+                          onChange={(e) => setProfile({...profile, parent2: e.target.value})}
+                          className="w-full p-2 border rounded-lg"
+                          placeholder="Parent's phone number"
+                        />
+                      </div>
+                      
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Guardian 1</label>
+                        <input
+                          type="tel"
+                          value={profile.guardian1}
+                          onChange={(e) => setProfile({...profile, guardian1: e.target.value})}
+                          className="w-full p-2 border rounded-lg"
+                          placeholder="Guardian's phone number"
+                        />
+                      </div>
+                      
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Guardian 2</label>
+                        <input
+                          type="tel"
+                          value={profile.guardian2}
+                          onChange={(e) => setProfile({...profile, guardian2: e.target.value})}
+                          className="w-full p-2 border rounded-lg"
+                          placeholder="Guardian's phone number"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  
+                  <button
+                    onClick={saveProfile}
+                    className="w-full py-3 bg-gradient-to-r from-purple-600 to-pink-600 text-white rounded-lg font-bold hover:from-purple-700 hover:to-pink-700"
+                  >
+                    Save Profile
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Safety Alert Modals */}
+        {showAlert === 'first' && (
+          <div className="fixed inset-0 bg-black/70 backdrop-blur flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-2xl p-8 max-w-sm w-full animate-pulse">
+              <AlertTriangle className="w-16 h-16 mx-auto text-yellow-500 mb-4" />
+              <h2 className="text-2xl font-bold text-center mb-6">Are you safe?</h2>
+              
+              {currentLocation && (
+                <div className="mb-4 p-3 bg-gray-50 rounded-lg text-center">
+                  <p className="text-xs text-gray-600">Current Location</p>
+                  <p className="text-sm font-mono">
+                    {currentLocation.lat.toFixed(6)}, {currentLocation.lng.toFixed(6)}
+                  </p>
+                </div>
+              )}
+              
+              <div className="flex gap-4">
+                <button
+                  onClick={handleSafeResponse}
+                  className="flex-1 py-3 bg-green-500 text-white rounded-lg font-bold hover:bg-green-600 flex items-center justify-center gap-2"
+                >
+                  <Check className="w-5 h-5" />
+                  Yes
+                </button>
+                <button
+                  onClick={handleUnsafeResponse}
+                  className="flex-1 py-3 bg-red-500 text-white rounded-lg font-bold hover:bg-red-600 flex items-center justify-center gap-2"
+                >
+                  <X className="w-5 h-5" />
+                  No
+                </button>
+              </div>
+              
+              <p className="text-sm text-gray-500 text-center mt-4">
+                Auto-escalation in 15 seconds...
+              </p>
+            </div>
+          </div>
+        )}
+
+        {showAlert === 'second' && (
+          <div className="fixed inset-0 bg-black/70 backdrop-blur flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-2xl p-8 max-w-sm w-full">
+              <AlertTriangle className="w-16 h-16 mx-auto text-orange-500 mb-4 animate-bounce" />
+              <h2 className="text-2xl font-bold text-center mb-4 text-orange-600">EMERGENCY ALERT</h2>
+              <p className="text-center text-gray-700 mb-4">
+                Contacting your emergency contacts...
+              </p>
+              
+              {currentLocation && (
+                <div className="mb-4 p-3 bg-orange-50 rounded-lg">
+                  <p className="text-xs text-gray-600 text-center">Sharing Location</p>
+                  <p className="text-sm font-mono text-center">
+                    {currentLocation.lat.toFixed(6)}, {currentLocation.lng.toFixed(6)}
+                  </p>
+                </div>
+              )}
+              
+              <button
+                onClick={handleSafeResponse}
+                className="w-full py-3 bg-green-500 text-white rounded-lg font-bold hover:bg-green-600"
+              >
+                I'm Safe - Cancel Alert
+              </button>
+              
+              <p className="text-sm text-gray-500 text-center mt-4">
+                Escalating to emergency services in 15 seconds...
+              </p>
+            </div>
+          </div>
+        )}
+
+        {showAlert === 'third' && (
+          <div className="fixed inset-0 bg-black/70 backdrop-blur flex items-center justify-center p-4 z-50">
+            <div className="bg-red-600 rounded-2xl p-8 max-w-sm w-full">
+              <AlertTriangle className="w-20 h-20 mx-auto text-white mb-4 animate-pulse" />
+              <h2 className="text-3xl font-bold text-center mb-4 text-white">CRITICAL EMERGENCY</h2>
+              <p className="text-center text-white mb-4">
+                Emergency services (100) have been contacted!
+              </p>
+              
+              {currentLocation && (
+                <div className="mb-4 p-3 bg-red-700 rounded-lg">
+                  <p className="text-xs text-red-100 text-center">Live Location Shared</p>
+                  <p className="text-sm font-mono text-white text-center">
+                    {currentLocation.lat.toFixed(6)}, {currentLocation.lng.toFixed(6)}
+                  </p>
+                </div>
+              )}
+              
+              <p className="text-center text-red-100 text-sm">
+                Your location has been shared with emergency services
+              </p>
+              
+              <button
+                onClick={handleSafeResponse}
+                className="w-full mt-6 py-3 bg-white text-red-600 rounded-lg font-bold hover:bg-red-50"
+              >
+                Cancel Emergency
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default SurakshaApp;
